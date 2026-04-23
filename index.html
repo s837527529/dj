@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>期权定价计算器</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0;
+      padding: 0;
+      background: #0b1220;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+    .container {
+      background: #111827;
+      padding: 20px;
+      border-radius: 16px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+      width: 95%;
+      max-width: 420px;
+      color: #e5e7eb;
+    }
+    h1 {
+      text-align: center;
+      font-size: 22px;
+      margin-bottom: 10px;
+      color: #f9fafb;
+    }
+    .result-box {
+      display: flex;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 15px;
+    }
+    .result {
+      flex: 1;
+      font-size: 16px;
+      font-weight: bold;
+      text-align: center;
+      padding: 12px;
+      border-radius: 12px;
+    }
+    .call {
+      background: #3b0a0a;
+      color: #ff6b6b;
+    }
+    .put {
+      background: #0b2b1a;
+      color: #34d399;
+    }
+    label {
+      display: block;
+      margin-top: 10px;
+      font-size: 14px;
+      color: #cbd5e1;
+    }
+    input {
+      width: 100%;
+      padding: 10px;
+      margin-top: 5px;
+      border-radius: 8px;
+      border: 1px solid #374151;
+      font-size: 16px;
+      background: #0f172a;
+      color: #e5e7eb;
+      outline: none;
+    }
+    input:focus {
+      border-color: #3b82f6;
+    }
+    button {
+      margin-top: 15px;
+      width: 100%;
+      padding: 12px;
+      border: none;
+      border-radius: 10px;
+      background: #2563eb;
+      color: white;
+      font-size: 16px;
+      cursor: pointer;
+    }
+    button:hover {
+      background: #1d4ed8;
+    }
+    .history {
+      margin-top: 20px;
+      background: #0f172a;
+      padding: 10px;
+      border-radius: 10px;
+      max-height: 220px;
+      overflow-y: auto;
+      font-size: 12px;
+      color: #e5e7eb;
+    }
+    .history-item {
+      padding: 6px;
+      border-bottom: 1px solid #1f2937;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .del-btn {
+      background: #ef4444;
+      color: white;
+      border: none;
+      border-radius: 6px;
+      padding: 4px 8px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>期权定价计算器</h1>
+
+    <div class="result-box">
+      <div class="result call" id="callPrice">Call: -</div>
+      <div class="result put" id="putPrice">Put: -</div>
+    </div>
+
+    <label>标的价格 S</label>
+    <input type="number" id="S" value="100">
+
+    <label>执行价格 K</label>
+    <input type="number" id="K" value="100">
+
+    <label>无风险利率 r (%)</label>
+    <input type="number" id="r" value="1.5">
+
+    <label>波动率 σ (%)</label>
+    <input type="number" id="sigma" value="20">
+
+    <label>到期时间 (天)</label>
+    <input type="number" id="T" value="30">
+
+    <button onclick="calc()">计算</button>
+    <button onclick="clearHistory()">一键清除记录</button>
+
+    <div style="display:flex; gap:8px; margin-top:10px;">
+  <input type="text" id="searchK" placeholder="搜索 K" style="flex:1; padding:10px; border-radius:8px; border:1px solid #374151; background:#0f172a; color:#e5e7eb;">
+  <button onclick="clearSearch()" style="width:80px; border-radius:8px; border:none; background:#374151; color:#fff;">清空</button>
+</div>
+
+    <div class="history" id="history"></div>
+  </div>
+
+<script>
+
+var STORE_KEY = "option_history_v1";
+var _rendering = false;
+var LAST_RUN = 0;
+
+function normCDF(x){
+  return (1 + erf(x / Math.sqrt(2))) / 2;
+}
+
+function erf(x){
+  var sign = x >= 0 ? 1 : -1;
+  x = Math.abs(x);
+
+  var a1 = 0.254829592;
+  var a2 = -0.284496736;
+  var a3 = 1.421413741;
+  var a4 = -1.453152027;
+  var a5 = 1.061405429;
+  var p = 0.3275911;
+
+  var t = 1 / (1 + p * x);
+  var y = 1 - (((((a5 * t + a4) * t + a3) * t + a2) * t + a1) * t * Math.exp(-x * x));
+
+  return sign * y;
+}
+
+function calc(){
+
+  var now = Date.now();
+  if(now - LAST_RUN < 500) return;
+  LAST_RUN = now;
+
+  var S = Number(document.getElementById('S').value);
+  var K = Number(document.getElementById('K').value);
+  var r = Number(document.getElementById('r').value)/100;
+  var sigma = Number(document.getElementById('sigma').value)/100;
+  var Tdays = Number(document.getElementById('T').value);
+
+  if(S<=0 || K<=0 || sigma<=0 || Tdays<=0) return;
+
+  var T = Tdays / 365;
+
+  var d1 = (Math.log(S/K) + (r + 0.5*sigma*sigma)*T) / (sigma*Math.sqrt(T));
+  var d2 = d1 - sigma*Math.sqrt(T);
+
+  var call = S*normCDF(d1) - K*Math.exp(-r*T)*normCDF(d2);
+  var put = K*Math.exp(-r*T)*normCDF(-d2) - S*normCDF(-d1);
+
+  document.getElementById('callPrice').innerText = 'Call: ' + call.toFixed(4);
+  document.getElementById('putPrice').innerText = 'Put: ' + put.toFixed(4);
+
+  saveHistory(S,K,r,sigma,Tdays,call,put);
+}
+
+function saveHistory(S,K,r,sigma,Tdays,call,put){
+  var data = JSON.parse(localStorage.getItem(STORE_KEY) || "[]");
+
+  data.unshift({
+    time: new Date().toLocaleString(),
+    S:S,
+    K:K,
+    sigma:(sigma*100).toFixed(1),
+    T:Tdays,
+    call:call.toFixed(4),
+    put:put.toFixed(4)
+  });
+
+  localStorage.setItem(STORE_KEY, JSON.stringify(data.slice(0,50)));
+  renderHistory("");
+}
+
+function deleteItem(index){
+  var data = JSON.parse(localStorage.getItem(STORE_KEY) || "[]");
+  data.splice(index,1);
+  localStorage.setItem(STORE_KEY, JSON.stringify(data));
+  renderHistory("");
+}
+
+function clearHistory(){
+  localStorage.removeItem(STORE_KEY);
+  renderHistory("");
+}
+
+function renderHistory(searchVal){
+
+  if(_rendering) return;
+  _rendering = true;
+
+  var data = JSON.parse(localStorage.getItem(STORE_KEY) || "[]");
+  var box = document.getElementById('history');
+
+  box.innerHTML = '';
+
+  for(var i=0;i<data.length;i++){
+
+    var item = data[i];
+
+    if(searchVal && String(item.K).indexOf(searchVal) === -1){
+      continue;
+    }
+
+    var div = document.createElement('div');
+    div.className = 'history-item';
+
+    var text = document.createElement('div');
+
+    // ✅ 新格式：K在前 + 去掉时间
+    text.innerText =
+      'K=' + item.K +
+      ' S=' + item.S +
+      ' σ=' + item.sigma + '%'
+      + ' T=' + item.T + 'd'
+      + ' | C=' + item.call +
+      ' P=' + item.put;
+
+    var btn = document.createElement('button');
+    btn.className = 'del-btn';
+    btn.innerText = '删除';
+
+    btn.onclick = (function(t,k){
+      return function(){
+        var all = JSON.parse(localStorage.getItem(STORE_KEY) || "[]");
+        for(var j=0;j<all.length;j++){
+          if(all[j].time === t && all[j].K === k){
+            all.splice(j,1);
+            localStorage.setItem(STORE_KEY, JSON.stringify(all));
+            renderHistory("");
+            break;
+          }
+        }
+      }
+    })(item.time,item.K);
+
+    div.appendChild(text);
+    div.appendChild(btn);
+    box.appendChild(div);
+  }
+
+  _rendering = false;
+}
+
+window.onload = function(){
+  renderHistory("");
+
+  var input = document.getElementById('searchK');
+  if(input){
+    input.oninput = function(){
+      renderHistory(this.value || "");
+    };
+  }
+};
+
+</script>
+</body>
+</html>
